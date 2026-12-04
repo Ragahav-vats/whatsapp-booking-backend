@@ -33,6 +33,21 @@ const sendReply = (res, message) => {
   res.send(twiml.toString());
 };
 
+
+// const sendReply = (res, message) => {
+//   const twiml = new twilio.twiml.MessagingResponse();
+
+//   twiml.message(message);
+
+//   console.log("WhatsApp Reply:", message);
+
+//   return res
+//     .status(200)
+//     .type("text/xml")
+//     .send(twiml.toString());
+// };
+
+
 const handleWhatsAppMessage = (req, res) => {
   const message = (req.body.Body || "").trim();
   const sender = req.body.From;
@@ -426,3 +441,4 @@ module.exports = {
   handleWhatsAppMessage,
   handleWhatsAppStatus
 };
+
