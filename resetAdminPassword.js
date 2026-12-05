@@ -1,27 +1,50 @@
+
+require("dotenv").config();
+
+const mysql = require("mysql2");
 const bcrypt = require("bcrypt");
-const db = require("./config/db");
+
+const db = mysql.createConnection({
+  host: process.env.DB_HOST,
+  port: process.env.DB_PORT || 4000,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  ssl: {
+    minVersion: "TLSv1.2"
+  }
+});
 
 const newPassword = "Admin@123456";
 
-bcrypt.hash(newPassword, 10, (err, hashedPassword) => {
+db.connect((err) => {
   if (err) {
-    console.log("Password Hash Error:", err);
-    process.exit(1);
+    console.log("Database Connection Error:", err.message);
+    return;
   }
 
-  db.query(
-    "UPDATE users SET password = ? WHERE email = ?",
-    [hashedPassword, "admin@gmail.com"],
-    (error, result) => {
-      if (error) {
-        console.log("Database Error:", error);
-      } else if (result.affectedRows === 0) {
-        console.log("Admin account not found!");
-      } else {
-        console.log("Admin password updated successfully!");
-      }
+  console.log("TiDB Connected Successfully!");
 
-      db.end();
+  bcrypt.hash(newPassword, 10, (hashErr, hashedPassword) => {
+    if (hashErr) {
+      console.log("Password Hash Error:", hashErr);
+      return db.end();
     }
-  );
+
+    db.query(
+      "UPDATE users SET password = ? WHERE email = ?",
+      [hashedPassword, "admin@gmail.com"],
+      (queryErr, result) => {
+        if (queryErr) {
+          console.log("Password Update Error:", queryErr.message);
+        } else if (result.affectedRows === 0) {
+          console.log("Admin account not found!");
+        } else {
+          console.log("Admin Password Updated Successfully!");
+        }
+
+        db.end();
+      }
+    );
+  });
 });
