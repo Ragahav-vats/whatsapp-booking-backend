@@ -1,61 +1,75 @@
+
 const db = require("../config/db");
+const axios = require("axios");
 
-const twilio = require("twilio");
-
-// Temporary session storage for demo
+// Temporary session storage
 const sessions = new Map();
 
-// XML special characters escape
-const escapeXML = (text) => {
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+// Send reply through Meta WhatsApp Cloud API
+const sendReply = async (sender, message) => {
+  try {
+    const token = process.env.META_ACCESS_TOKEN;
+    const phoneNumberId = process.env.META_PHONE_NUMBER_ID;
+
+    const url = `https://graph.facebook.com/v25.0/${phoneNumberId}/messages`;
+
+    const response = await axios.post(
+      url,
+      {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: sender,
+        type: "text",
+        text: {
+          body: message
+        }
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        }
+      }
+    );
+
+    console.log("WhatsApp Reply Sent:", response.data);
+
+  } catch (error) {
+    console.log(
+      "Meta WhatsApp Send Error:",
+      error.response?.data || error.message
+    );
+  }
 };
 
-const sendReply = (res, message) => {
-  const twiml = new twilio.twiml.MessagingResponse();
 
-  const callbackUrl = `${process.env.PUBLIC_URL}/api/whatsapp/status`;
-
-  twiml.message(
-    {
-      action: callbackUrl,
-      statusCallback: callbackUrl,
-      method: "POST"
-    },
-    message
-  );
-
-  res.type("text/xml");
-  res.send(twiml.toString());
-};
-
-
-// const sendReply = (res, message) => {
-//   const twiml = new twilio.twiml.MessagingResponse();
-
-//   twiml.message(message);
-
-//   console.log("WhatsApp Reply:", message);
-
-//   return res
-//     .status(200)
-//     .type("text/xml")
-//     .send(twiml.toString());
-// };
-
-
+// Receive messages from Meta Webhook
 const handleWhatsAppMessage = (req, res) => {
-  const message = (req.body.Body || "").trim();
-  const sender = req.body.From;
+  const value = req.body?.entry?.[0]?.changes?.[0]?.value;
+  const incomingMessage = value?.messages?.[0];
+
+  // Ignore delivery status notifications
+  if (!incomingMessage) {
+    return res.sendStatus(200);
+  }
+
+  // This version supports text messages
+  if (incomingMessage.type !== "text") {
+    res.sendStatus(200);
+    return sendReply(
+      incomingMessage.from,
+      "Please send your response as a text message."
+    );
+  }
+
+  const message = (incomingMessage.text.body || "").trim();
+  const sender = incomingMessage.from;
 
   console.log("WhatsApp Message:", message);
   console.log("Sender:", sender);
 
-  console.log("Full Twilio Request:", req.body);
+  // Acknowledge Meta immediately
+  res.sendStatus(200);
 
   // Get or create patient session
   let session = sessions.get(sender) || {};
@@ -65,7 +79,7 @@ const handleWhatsAppMessage = (req, res) => {
     sessions.set(sender, { step: "main_menu" });
 
     return sendReply(
-      res,
+      sender,
       "🏥 Welcome to Doctor Appointment Booking!\n\nReply 1 to Book an Appointment."
     );
   }
@@ -77,11 +91,14 @@ const handleWhatsAppMessage = (req, res) => {
       (err, services) => {
         if (err) {
           console.log("Service Error:", err);
-          return sendReply(res, "Sorry! Unable to fetch services. Please try again.");
+          return sendReply(
+            sender,
+            "Sorry! Unable to fetch services. Please try again."
+          );
         }
 
         if (services.length === 0) {
-          return sendReply(res, "Currently no services are available.");
+          return sendReply(sender, "Currently no services are available.");
         }
 
         sessions.set(sender, {
@@ -97,7 +114,7 @@ const handleWhatsAppMessage = (req, res) => {
 
         reply += "\n👉 Reply with your service number.";
 
-        return sendReply(res, reply);
+        return sendReply(sender, reply);
       }
     );
 
@@ -111,7 +128,7 @@ const handleWhatsAppMessage = (req, res) => {
 
     if (!Number.isInteger(selectedIndex) || !selectedService) {
       return sendReply(
-        res,
+        sender,
         "Invalid service number. Please select a valid number from the service list."
       );
     }
@@ -124,11 +141,14 @@ const handleWhatsAppMessage = (req, res) => {
       (err, doctors) => {
         if (err) {
           console.log("Doctor Error:", err);
-          return sendReply(res, "Sorry! Unable to fetch doctors. Please try again.");
+          return sendReply(
+            sender,
+            "Sorry! Unable to fetch doctors. Please try again."
+          );
         }
 
         if (doctors.length === 0) {
-          return sendReply(res, "Currently no doctors are available.");
+          return sendReply(sender, "Currently no doctors are available.");
         }
 
         session.doctors = doctors;
@@ -150,21 +170,21 @@ const handleWhatsAppMessage = (req, res) => {
 
         reply += "👉 Reply with your doctor number.";
 
-        return sendReply(res, reply);
+        return sendReply(sender, reply);
       }
     );
 
     return;
   }
 
-  // Doctor Selected
+  // Doctor Selected - Show Available Slots
   if (session.step === "awaiting_doctor") {
     const selectedIndex = Number(message) - 1;
     const selectedDoctor = session.doctors[selectedIndex];
 
     if (!Number.isInteger(selectedIndex) || !selectedDoctor) {
       return sendReply(
-        res,
+        sender,
         "Invalid doctor number. Please select a valid number from the doctor list."
       );
     }
@@ -181,12 +201,12 @@ const handleWhatsAppMessage = (req, res) => {
       (err, slots) => {
         if (err) {
           console.log("Slot Error:", err);
-          return sendReply(res, "Sorry! Unable to fetch available slots.");
+          return sendReply(sender, "Sorry! Unable to fetch available slots.");
         }
 
         if (slots.length === 0) {
           return sendReply(
-            res,
+            sender,
             "Sorry! No available slots for this doctor. Please select another doctor."
           );
         }
@@ -200,7 +220,6 @@ const handleWhatsAppMessage = (req, res) => {
 
         slots.forEach((slot, index) => {
           const date = new Date(slot.slot_date).toLocaleDateString("en-IN");
-
           const startTime = String(slot.start_time).slice(0, 5);
           const endTime = String(slot.end_time).slice(0, 5);
 
@@ -210,7 +229,7 @@ const handleWhatsAppMessage = (req, res) => {
 
         reply += "👉 Reply with your preferred slot number.";
 
-        return sendReply(res, reply);
+        return sendReply(sender, reply);
       }
     );
 
@@ -224,30 +243,16 @@ const handleWhatsAppMessage = (req, res) => {
 
     if (!Number.isInteger(selectedIndex) || !selectedSlot) {
       return sendReply(
-        res,
+        sender,
         "Invalid slot number. Please select a valid number from the available slots."
       );
     }
 
-        session.selectedSlot = selectedSlot;
-          session.step = "awaiting_patient_name";
-          sessions.set(sender, session);
-
-          return sendReply(
-            res,
-            "👤 Please enter your full name:"
-          );
-        }
-
-    // Ask Patient Name
-  if (session.step === "slot_selected") {
+    session.selectedSlot = selectedSlot;
     session.step = "awaiting_patient_name";
     sessions.set(sender, session);
 
-    return sendReply(
-      res,
-      "👤 Please enter your full name:"
-    );
+    return sendReply(sender, "👤 Please enter your full name:");
   }
 
   // Receive Patient Name
@@ -255,10 +260,7 @@ const handleWhatsAppMessage = (req, res) => {
     const patientName = message.trim();
 
     if (patientName.length < 3) {
-      return sendReply(
-        res,
-        "Please enter a valid full name."
-      );
+      return sendReply(sender, "Please enter a valid full name.");
     }
 
     session.patientName = patientName;
@@ -270,7 +272,7 @@ const handleWhatsAppMessage = (req, res) => {
     ).toLocaleDateString("en-IN");
 
     return sendReply(
-      res,
+      sender,
       `📋 APPOINTMENT DETAILS
 
 Name: ${session.patientName}
@@ -284,161 +286,175 @@ Reply YES to confirm your booking.`
   }
 
   // Confirm Booking
-if (session.step === "confirm_booking") {
+  if (session.step === "confirm_booking") {
+    if (message.toLowerCase() !== "yes") {
+      return sendReply(
+        sender,
+        "Please reply YES to confirm your appointment."
+      );
+    }
 
-  if (message.toLowerCase() !== "yes") {
-    return sendReply(
-      res,
-      "Please reply YES to confirm your appointment."
-    );
-  }
+    // Meta sender number already contains country code
+    const patientPhone = sender;
 
-  const patientPhone = sender.replace("whatsapp:", "");
+    // Check if patient already exists
+    db.query(
+      "SELECT id FROM patients WHERE phone = ? AND name = ?",
+      [patientPhone, session.patientName],
+      (err, patients) => {
+        if (err) {
+          console.log("Patient Error:", err);
+          return sendReply(sender, "Unable to process your booking.");
+        }
 
-  // Check if patient already exists
-  // Check patient using both phone and name
-      db.query(
-        "SELECT id FROM patients WHERE phone = ? AND name = ?",
-        [patientPhone, session.patientName],
-          (err, patients) => {
+        const saveBooking = (patientId) => {
+          const bookingDate = session.selectedSlot.slot_date;
+          const slotId = session.selectedSlot.id;
+          const doctorId = session.selectedDoctor.id;
 
-      if (err) {
-        console.log("Patient Error:", err);
-        return sendReply(res, "Unable to process your booking.");
-      }
-
-      const saveBooking = (patientId) => {
-  const bookingDate = session.selectedSlot.slot_date;
-  const slotId = session.selectedSlot.id;
-  const doctorId = session.selectedDoctor.id;
-
-  // Step 1: Atomically reserve the slot
-  db.query(
-    `UPDATE time_slots
-     SET status = 'booked'
-     WHERE id = ?
-     AND doctor_id = ?
-     AND status = 'available'`,
-    [slotId, doctorId],
-    (slotErr, slotResult) => {
-      if (slotErr) {
-        console.log("Slot Update Error:", slotErr);
-        return sendReply(res, "Unable to reserve this slot. Please try again.");
-      }
-
-      // Slot already booked or unavailable
-      if (slotResult.affectedRows === 0) {
-        sessions.delete(sender);
-        return sendReply(
-          res,
-          "Sorry! This slot is no longer available. Please send Hi and book another slot."
-        );
-      }
-
-      // Step 2: Create booking after successfully reserving slot
-      db.query(
-        `INSERT INTO bookings
-        (patient_id, doctor_id, service_id, slot_id, booking_date, status)
-        VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          patientId,
-          doctorId,
-          session.selectedService.id,
-          slotId,
-          bookingDate,
-          "confirmed"
-        ],
-
-        (bookingErr, result) => {
-          if (bookingErr) {
-            console.log("Booking Error:", bookingErr);
-
-            // Restore slot if booking creation fails
-            db.query(
-              `UPDATE time_slots
-               SET status = 'available'
-               WHERE id = ? AND status = 'booked'`,
-              [slotId],
-              (rollbackErr) => {
-                if (rollbackErr) {
-                  console.log("Slot Rollback Error:", rollbackErr);
-                }
-
+          // Step 1: Atomically reserve the slot
+          db.query(
+            `UPDATE time_slots
+             SET status = 'booked'
+             WHERE id = ?
+             AND doctor_id = ?
+             AND status = 'available'`,
+            [slotId, doctorId],
+            (slotErr, slotResult) => {
+              if (slotErr) {
+                console.log("Slot Update Error:", slotErr);
                 return sendReply(
-                  res,
-                  "Sorry! Unable to create your booking. Please try again."
+                  sender,
+                  "Unable to reserve this slot. Please try again."
                 );
               }
-            );
 
-            return;
-          }
+              if (slotResult.affectedRows === 0) {
+                sessions.delete(sender);
 
-          // Step 3: Booking successful
-          sessions.delete(sender);
+                return sendReply(
+                  sender,
+                  "Sorry! This slot is no longer available. Please send Hi and book another slot."
+                );
+              }
 
-          return sendReply(
-            res,
-            `🎉 APPOINTMENT BOOKED SUCCESSFULLY!
+              // Step 2: Create booking
+              db.query(
+                `INSERT INTO bookings
+                (patient_id, doctor_id, service_id, slot_id, booking_date, status)
+                VALUES (?, ?, ?, ?, ?, ?)`,
+                [
+                  patientId,
+                  doctorId,
+                  session.selectedService.id,
+                  slotId,
+                  bookingDate,
+                  "confirmed"
+                ],
+                (bookingErr, result) => {
+                  if (bookingErr) {
+                    console.log("Booking Error:", bookingErr);
 
-            Booking ID: ${result.insertId}
-            Patient: ${session.patientName}
-            Doctor: ${session.selectedDoctor.name}
-            Service: ${session.selectedService.name}
+                    // Restore slot if booking creation fails
+                    db.query(
+                      `UPDATE time_slots
+                       SET status = 'available'
+                       WHERE id = ? AND status = 'booked'`,
+                      [slotId],
+                      (rollbackErr) => {
+                        if (rollbackErr) {
+                          console.log("Slot Rollback Error:", rollbackErr);
+                        }
 
-            Thank you for booking with us!`
+                        return sendReply(
+                          sender,
+                          "Sorry! Unable to create your booking. Please try again."
+                        );
+                      }
+                    );
+
+                    return;
+                  }
+
+                  // Step 3: Booking successful
+                  sessions.delete(sender);
+
+                  return sendReply(
+                    sender,
+                    `🎉 APPOINTMENT BOOKED SUCCESSFULLY!
+
+Booking ID: ${result.insertId}
+Patient: ${session.patientName}
+Doctor: ${session.selectedDoctor.name}
+Service: ${session.selectedService.name}
+
+Thank you for booking with us!`
+                  );
+                }
+              );
+            }
           );
+        };
+
+        if (patients.length > 0) {
+          return saveBooking(patients[0].id);
         }
-      );
-    }
-  );
-};
 
-  if (patients.length > 0) {
-  return saveBooking(patients[0].id);
-}
+        // Create new patient
+        db.query(
+          `INSERT INTO patients (name, phone)
+           VALUES (?, ?)`,
+          [session.patientName, patientPhone],
+          (insertErr, patientResult) => {
+            if (insertErr) {
+              console.log("Patient Insert Error:", insertErr);
+              return sendReply(sender, "Unable to save patient details.");
+            }
 
-      // Create new patient
-      db.query(
-        `INSERT INTO patients (name, phone)
-         VALUES (?, ?)`,
-        [session.patientName, patientPhone],
-        (insertErr, patientResult) => {
-
-          if (insertErr) {
-            console.log("Patient Insert Error:", insertErr);
-            return sendReply(res, "Unable to save patient details.");
+            saveBooking(patientResult.insertId);
           }
+        );
+      }
+    );
 
-          saveBooking(patientResult.insertId);
-        }
-      );
-    }
-  );
-
-  return;
-}
+    return;
+  }
 
   // Default Reply
   return sendReply(
-    res,
+    sender,
     "Invalid option!\n\nReply 1 to Book an Appointment."
   );
 };
 
-const handleWhatsAppStatus = (req, res) => {
-  console.log("========== WHATSAPP DELIVERY STATUS ==========");
-  console.log("Message SID:", req.body.MessageSid);
-  console.log("Message Status:", req.body.MessageStatus);
-  console.log("Error Code:", req.body.ErrorCode || "No Error");
-  console.log("Channel Error:", req.body.ChannelStatusMessage || "No Error");
-  console.log("==============================================");
 
-  res.type("text/xml").send("<Response/>");
+// Meta Webhook Verification
+const verifyWhatsAppWebhook = (req, res) => {
+  const mode = req.query["hub.mode"];
+  const token = req.query["hub.verify_token"];
+  const challenge = req.query["hub.challenge"];
+
+  if (
+    mode === "subscribe" &&
+    token === process.env.META_VERIFY_TOKEN
+  ) {
+    console.log("Meta Webhook Verified Successfully");
+    return res.status(200).send(challenge);
+  }
+
+  return res.sendStatus(403);
 };
+
+
+// Kept temporarily for compatibility with the existing route
+const handleWhatsAppStatus = (req, res) => {
+  console.log("Meta Webhook Notification:", req.body);
+  return res.sendStatus(200);
+};
+
 
 module.exports = {
   handleWhatsAppMessage,
-  handleWhatsAppStatus
+  handleWhatsAppStatus,
+  verifyWhatsAppWebhook
 };
-

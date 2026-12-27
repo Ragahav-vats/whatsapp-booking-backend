@@ -1,11 +1,20 @@
-
 const express = require("express");
-const { handleWhatsAppMessage, handleWhatsAppStatus } = require("../controllers/whatsappController");
+
+const {
+  handleWhatsAppMessage,
+  handleWhatsAppStatus,
+  verifyWhatsAppWebhook
+} = require("../controllers/whatsappController");
+
 const router = express.Router();
 
+// Meta webhook verification
+router.get("/", verifyWhatsAppWebhook);
 
-// Receive WhatsApp messages
+// Receive incoming WhatsApp messages
 router.post("/", handleWhatsAppMessage);
+
+// WhatsApp status
 router.post("/status", handleWhatsAppStatus);
 
 module.exports = router;
