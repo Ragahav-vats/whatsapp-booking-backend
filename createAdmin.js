@@ -16,19 +16,19 @@ async function createAdmin() {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     // Save admin in database
-    db.query(
-      "INSERT INTO users (name, email, password) VALUES (?, ?, ?)",
-      [name, email, hashedPassword],
-      (err, result) => {
-        if (err) {
-          console.log("Admin creation failed:", err.message);
-        } else {
-          console.log("Admin created successfully!");
-        }
+   db.query(
+  "UPDATE users SET name = ?, password = ? WHERE email = ?",
+  [name, hashedPassword, email],
+  (err, result) => {
+    if (err) {
+      console.log("Admin update failed:", err.message);
+    } else {
+      console.log("Admin password updated successfully!");
+    }
 
-        db.end();
-      }
-    );
+    db.end();
+  }
+);
 
   } catch (error) {
     console.log("Error:", error.message);
